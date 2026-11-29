@@ -112,6 +112,50 @@ module simt_illegal_instruction_tb;
         end
     endtask
 
+    task run_unsupported_case;
+        input [31:0] unsupported_instr;
+        input [8*100-1:0] case_name;
+        reg [7:0] saved_mask;
+        begin
+            $display("");
+            $display("Testing %0s", case_name);
+
+            reset = 1'b1;
+            @(posedge clk);
+            #1;
+            reset = 1'b0;
+
+            dut.frontend.instruction_memory.memory[0] = unsupported_instr;
+            dut.frontend.instruction_memory.memory[1] = 32'h00900213;
+            dut.core.LANES[0].lane_unit.registers[1] = 32'd42;
+            dut.core.LANES[0].lane_unit.registers[3] = 32'd1234;
+
+            saved_mask = thread_mask;
+
+            #1;
+            check(dut.unsupported_instruction === 1'b1, "Unsupported instruction detected");
+            check(dut.fault_illegal === 1'b1, "Top-level fault_illegal asserted");
+            check(dut.core_reg_write === 1'b0, "Unsupported register write suppressed");
+            check(dut.core_lane_id_write === 1'b0, "Unsupported lane-ID write suppressed");
+            check(dut.branch_instr === 1'b0, "Unsupported branch suppressed");
+
+            @(posedge clk);
+            #1;
+            check(halted === 1'b1, "Core halted on unsupported instruction");
+            check(illegal_instruction === 1'b1, "Sticky illegal fault asserted");
+            check(current_pc === 32'h00000000, "PC held at faulting instruction");
+            check(thread_mask === saved_mask, "Thread mask preserved");
+            check(dut.core.LANES[0].lane_unit.registers[3] === 32'd1234,
+                  "Lane register unchanged");
+
+            @(posedge clk);
+            #1;
+            check(current_pc === 32'h00000000, "PC remains frozen after fault");
+            check(illegal_instruction === 1'b1, "Illegal fault remains asserted");
+            test_count = test_count + 1;
+        end
+    endtask
+
     initial begin
         clk = 1'b0;
         reset = 1'b1;
@@ -158,6 +202,18 @@ module simt_illegal_instruction_tb;
         // ECALL and EBREAK require rd=0.
         run_illegal_case(32'h000001F3, "BAD_ECALL_RD");
         run_illegal_case(32'h001001F3, "BAD_EBREAK_RD");
+
+        // Decoded by simt_decoder but unsupported end-to-end in simt_top.
+        run_unsupported_case(32'h00002183, "UNSUPPORTED_LW");
+        run_unsupported_case(32'h00302023, "UNSUPPORTED_SW");
+        run_unsupported_case(32'h008001EF, "UNSUPPORTED_JAL");
+        run_unsupported_case(32'h000081E7, "UNSUPPORTED_JALR");
+        run_unsupported_case(32'h000011B7, "UNSUPPORTED_LUI");
+        run_unsupported_case(32'h00001197, "UNSUPPORTED_AUIPC");
+        run_unsupported_case(32'h0000800B, "UNSUPPORTED_TMC");
+        run_unsupported_case(32'h0000100B, "UNSUPPORTED_SPLIT");
+        run_unsupported_case(32'h0000000F, "UNSUPPORTED_FENCE");
+        run_unsupported_case(32'h00000073, "UNSUPPORTED_ECALL");
 
         // Reset must clear both halt and the sticky fault.
         reset = 1'b1;

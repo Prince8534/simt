@@ -24,20 +24,25 @@ module simt_top (
 
     reg [7:0] thread_mask_reg;
 
-    // Global kernel termination and sticky illegal-instruction fault.
+    // Global kernel termination and sticky illegal/unsupported-instruction fault.
     // The PC is held combinationally on the faulting cycle below;
     // these status flags remain asserted until reset.
+    wire unsupported_instruction;
+    wire fault_illegal;
+    wire stack_overflow;
+    wire ebreak;
+
     always @(posedge clk) begin
         if (reset) begin
             halted              <= 1'b0;
             illegal_instruction <= 1'b0;
         end
         else if (!halted) begin
-            if (illegal) begin
+            if (fault_illegal) begin
                 halted              <= 1'b1;
                 illegal_instruction <= 1'b1;
             end
-            else if (ebreak) begin
+            else if (ebreak || stack_overflow) begin
                 halted <= 1'b1;
             end
         end
@@ -90,7 +95,6 @@ module simt_top (
 
     wire fence;
     wire ecall;
-    wire ebreak;
     wire illegal;
 
     simt_decoder decoder (
@@ -118,7 +122,21 @@ module simt_top (
         .illegal(illegal)
     );
 
-    assign branch_instr = branch && !illegal;
+    // Instructions decoded by simt_decoder but not implemented end-to-end in simt_top.
+    assign unsupported_instruction =
+        mem_read ||
+        mem_write ||
+        jump ||
+        jalr ||
+        (instr_type == 4'd4) || // TYPE_U (lui, auipc)
+        tmc ||
+        split_instr ||
+        fence ||
+        ecall;
+
+    assign fault_illegal = illegal || unsupported_instruction;
+
+    assign branch_instr = branch && !fault_illegal;
 
     wire [2:0] branch_type;
     assign branch_type = instruction[14:12];
@@ -134,6 +152,26 @@ module simt_top (
     wire lane_alu_src_imm;
     assign lane_alu_src_imm = (instr_type == 4'd1);
 
+    wire core_reg_write;
+    wire core_lane_id_write;
+
+    assign core_reg_write =
+        !halted &&
+        !ebreak &&
+        !fault_illegal &&
+        reg_write &&
+        !branch &&
+        !join_instr &&
+        !split_instr &&
+        !tmc &&
+        !lane_id_instr;
+
+    assign core_lane_id_write =
+        !halted &&
+        !ebreak &&
+        !fault_illegal &&
+        lane_id_instr;
+
     simt_core core (
         .clk(clk),
         .reset(reset),
@@ -143,23 +181,8 @@ module simt_top (
         .alu_control(alu_control[3:0]),
         .alu_src_imm(lane_alu_src_imm),
         .immediate(immediate),
-        .reg_write(
-            !halted &&
-            !ebreak &&
-            !illegal &&
-            reg_write &&
-            !branch &&
-            !join_instr &&
-            !split_instr &&
-            !tmc &&
-            !lane_id_instr
-        ),
-        .lane_id_write(
-            !halted &&
-            !ebreak &&
-            !illegal &&
-            lane_id_instr
-        ),
+        .reg_write(core_reg_write),
+        .lane_id_write(core_lane_id_write),
         .thread_mask(thread_mask_reg),
         .lane_result(lane_result),
         .lane_rs1_data(lane_rs1_data),
@@ -217,7 +240,7 @@ module simt_top (
         .branch_immediate(immediate),
         .thread_mask(thread_mask_reg),
         .predicate_mask(predicate_mask),
-        .branch_instr(branch && !illegal),
+        .branch_instr(branch && !fault_illegal),
         .reconvergence_pc(reconvergence_pc),
         .taken_pc(taken_pc),
         .deferred_pc(deferred_pc),
@@ -239,7 +262,7 @@ module simt_top (
         .reset(reset),
 
         .split(cfg_split),
-        .join_instr(join_instr),
+        .join_instr(join_instr && !halted && !fault_illegal),
 
         .thread_mask(thread_mask_reg),
         .predicate_mask(predicate_mask),
@@ -257,7 +280,8 @@ module simt_top (
         .next_pc(divergence_next_pc),
 
         .stack_push(stack_push),
-        .stack_pop(stack_pop)
+        .stack_pop(stack_pop),
+        .stack_overflow(stack_overflow)
     );
 
     // --------------------------------------------------------
@@ -265,7 +289,7 @@ module simt_top (
     // --------------------------------------------------------
 
     assign control_next_pc =
-        (halted || ebreak || illegal)
+        (halted || ebreak || fault_illegal || stack_overflow)
             ? current_pc
         : cfg_split
             ? divergence_next_pc
@@ -291,7 +315,7 @@ module simt_top (
     always @(posedge clk) begin
         if (reset)
             thread_mask_reg <= 8'b11111111;
-        else if (!halted && !ebreak && !illegal)
+        else if (!halted && !ebreak && !fault_illegal && !stack_overflow)
             thread_mask_reg <= control_next_mask;
     end
 
@@ -304,7 +328,7 @@ module simt_top (
 
 `ifndef SYNTHESIS
     always @(posedge clk) begin
-        if (!reset && cfg_split && !metadata_found) begin
+        if (!reset && !halted && cfg_split && !metadata_found) begin
             $display("");
             $display("========================================");
             $display("FATAL: MISSING IPDOM METADATA");
@@ -317,6 +341,20 @@ module simt_top (
             $fatal(
                 1,
                 "Cannot execute divergent split without IPDOM metadata"
+            );
+        end
+        else if (!reset && !halted && stack_overflow) begin
+            $display("");
+            $display("========================================");
+            $display("FATAL: IPDOM STACK OVERFLOW");
+            $display("Branch PC:        0x%08h", current_pc);
+            $display("Instruction:      0x%08h", instruction);
+            $display("Thread mask:      %08b", thread_mask_reg);
+            $display("Predicate mask:   %08b", predicate_mask);
+            $display("========================================");
+            $fatal(
+                1,
+                "IPDOM stack overflow on divergent split"
             );
         end
     end

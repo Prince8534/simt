@@ -1,0 +1,30 @@
+name: SIMT Regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y iverilog python3
+
+      - name: Run SIMT regression suite
+        run: |
+          chmod +x ./scripts/run_simt_regression.sh
+          bash ./scripts/run_simt_regression.sh
+
+      - name: Upload regression logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-logs
+          path: build/logs

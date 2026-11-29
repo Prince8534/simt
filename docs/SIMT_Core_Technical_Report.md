@@ -301,8 +301,8 @@ Potential next engineering steps include:
 From the repository root:
 
 ```bash
-python3 -m unittest discover -v
-./run_simt_regression.sh
+python3 -m unittest discover -s tools -p 'test_*.py' -v
+./scripts/run_simt_regression.sh
 ```
 
 The regression requires Python 3, Bash, Icarus Verilog, and `vvp` on `PATH`.
@@ -310,7 +310,7 @@ The regression requires Python 3, Bash, Icarus Verilog, and `vvp` on `PATH`.
 To inspect a generated waveform, for example:
 
 ```bash
-gtkwave waveforms/divergent_kernel.vcd
+gtkwave build/waveforms/divergent_kernel.vcd
 ```
 
 The regression automatically runs the performance analyzer after the preceding stages pass and regenerates the CSV and Markdown performance reports.

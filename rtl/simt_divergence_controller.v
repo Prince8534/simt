@@ -24,7 +24,8 @@ module simt_divergence_controller (
     output reg  [31:0] next_pc,
 
     output wire        stack_push,
-    output wire        stack_pop
+    output wire        stack_pop,
+    output wire        stack_overflow
 );
 
     // -----------------------------------------------------
@@ -64,6 +65,7 @@ module simt_divergence_controller (
     reg stack_push_int;
     reg stack_pop_int;
 
+    wire normal_join_path_state;
     wire join_path_state;
     assign join_path_state = normal_join_path_state;
     reg update_top_path_state;
@@ -104,7 +106,6 @@ module simt_divergence_controller (
     wire [7:0]  normal_join_mask;
     wire [31:0] normal_join_pc;
     wire        normal_join_pop;
-    wire        normal_join_path_state;
 
     simt_join_control join_control (
         .clk(clk),
@@ -220,7 +221,8 @@ module simt_divergence_controller (
         end
     end
 
-    assign stack_push = stack_push_int;
-    assign stack_pop  = stack_pop_int;
+    assign stack_push     = stack_push_int;
+    assign stack_pop      = stack_pop_int;
+    assign stack_overflow = split && divergent && stack_full;
 
 endmodule

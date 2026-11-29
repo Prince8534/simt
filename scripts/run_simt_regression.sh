@@ -185,6 +185,52 @@ run_missing_ipdom_test() {
     fi
 }
 
+# ------------------------------------------------------------
+# Negative test:
+# Divergent split when IPDOM stack is full must cause a runtime fatal.
+# ------------------------------------------------------------
+
+run_stack_overflow_test() {
+    local test_name="STACK_OVERFLOW"
+    local testbench="testbench/kernels/simt_stack_overflow_tb.v"
+    local executable="$LOG_DIR/${test_name}.out"
+    local compile_log="$LOG_DIR/${test_name}_compile.log"
+    local simulation_log="$LOG_DIR/${test_name}_simulation.log"
+
+    if ! check_files "$testbench"; then
+        fail "$test_name - testbench missing"
+        return
+    fi
+
+    write_empty_metadata
+
+    if ! iverilog -g2012 \
+        -s simt_stack_overflow_tb \
+        -o "$executable" \
+        "${COMMON_SOURCES[@]}" \
+        "$testbench" \
+        >"$compile_log" 2>&1; then
+        cat "$compile_log"
+        fail "$test_name - compilation"
+        return
+    fi
+
+    local simulation_status=0
+    vvp "$executable" >"$simulation_log" 2>&1 \
+        || simulation_status=$?
+
+    cat "$simulation_log"
+
+    if [[ "$simulation_status" -ne 0 ]] &&
+       grep -Fq "IPDOM stack overflow on divergent split" "$simulation_log"; then
+        pass "$test_name - expected fatal detected"
+    else
+        echo "Expected a nonzero exit and the stack-overflow fatal message."
+        echo "Simulation exit status: $simulation_status"
+        fail "$test_name - expected fatal was not detected"
+    fi
+}
+
 # ============================================================
 # START REGRESSION
 # ============================================================
@@ -373,7 +419,7 @@ if check_files testbench/kernels/simt_illegal_instruction_tb.v; then
     run_testbench \
         "ILLEGAL_INSTRUCTION" \
         "testbench/kernels/simt_illegal_instruction_tb.v" \
-        "ALL ILLEGAL INSTRUCTION TESTS PASSED (14 cases)"
+        "ALL ILLEGAL INSTRUCTION TESTS PASSED (24 cases)"
 else
     fail "ILLEGAL_INSTRUCTION - testbench missing"
 fi
@@ -438,6 +484,7 @@ run_testbench \
     "ONE-LEVEL DIVERGENCE TEST COMPLETE"
 
 run_missing_ipdom_test
+run_stack_overflow_test
 
 # ------------------------------------------------------------
 # 13. SIMT performance analysis
