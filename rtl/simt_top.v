@@ -1,5 +1,8 @@
 
-module simt_top (
+module simt_top #(
+    parameter STACK_DEPTH = 8,
+    parameter DATA_MEM_WORDS = 256
+) (
     input wire clk,
     input wire reset,
 
@@ -123,10 +126,18 @@ module simt_top (
         .illegal(illegal)
     );
 
+    // Word-aligned LW and SW are supported end-to-end via the scratchpad data memory.
+    wire is_lw;
+    wire is_sw;
+    wire unsupported_mem;
+
+    assign is_lw = mem_read && (mem_type == 3'b010);
+    assign is_sw = mem_write && (mem_type == 3'b010);
+    assign unsupported_mem = (mem_read && !is_lw) || (mem_write && !is_sw);
+
     // Instructions decoded by simt_decoder but not implemented end-to-end in simt_top.
     assign unsupported_instruction =
-        mem_read ||
-        mem_write ||
+        unsupported_mem ||
         jump ||
         jalr ||
         (instr_type == 4'd4) || // TYPE_U (lui, auipc)
@@ -149,9 +160,11 @@ module simt_top (
     wire [31:0] lane_result [0:7];
     wire [31:0] lane_rs1_data [0:7];
     wire [31:0] lane_rs2_data [0:7];
+    wire [31:0] lane_mem_read_data [0:7];
 
     wire lane_alu_src_imm;
-    assign lane_alu_src_imm = (instr_type == 4'd1);
+    // TYPE_I (ALU/LW) and TYPE_S (SW) both add immediate to rs1 for effective address/operand.
+    assign lane_alu_src_imm = (instr_type == 4'd1) || (instr_type == 4'd2);
 
     wire core_reg_write;
     wire core_lane_id_write;
@@ -184,6 +197,8 @@ module simt_top (
         .immediate(immediate),
         .reg_write(core_reg_write),
         .lane_id_write(core_lane_id_write),
+        .mem_to_reg(is_lw && !halted && !fault_illegal),
+        .lane_mem_read_data(lane_mem_read_data),
         .thread_mask(thread_mask_reg),
         .lane_result(lane_result),
         .lane_rs1_data(lane_rs1_data),
@@ -258,7 +273,33 @@ module simt_top (
     wire [7:0] divergence_next_mask;
     wire [31:0] divergence_next_pc;
 
-    simt_divergence_controller divergence_controller (
+    // --------------------------------------------------------
+    // SHARED SCRATCHPAD DATA MEMORY (WORD-ALIGNED LW / SW)
+    // --------------------------------------------------------
+
+    wire data_mem_write;
+    assign data_mem_write =
+        is_sw &&
+        !halted &&
+        !ebreak &&
+        !fault_illegal &&
+        !stack_overflow;
+
+    simt_data_memory #(
+        .WORDS(DATA_MEM_WORDS)
+    ) data_memory (
+        .clk(clk),
+        .reset(reset),
+        .mem_write(data_mem_write),
+        .thread_mask(thread_mask_reg),
+        .lane_addr(lane_result),
+        .lane_write_data(lane_rs2_data),
+        .lane_read_data(lane_mem_read_data)
+    );
+
+    simt_divergence_controller #(
+        .STACK_DEPTH(STACK_DEPTH)
+    ) divergence_controller (
         .clk(clk),
         .reset(reset),
 

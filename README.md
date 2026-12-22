@@ -37,7 +37,8 @@ These are simulation results, not FPGA validation.
 | `nop` | Encodes as `addi x0, x0, 0` | Kernel regressions |
 | `ebreak` | Terminates the integrated kernel and freezes further execution | Kernel-halt regression |
 | `laneid` | Custom instruction; writes the executing lane's index to the destination register | Lane-ID and vector-add regressions |
-| `lw`/`sw` and other loads/stores | Assembler/decoder support exists, but there is no complete top-level load/store data-memory and write-back path | Not supported end to end |
+| `lw` / `sw` (word-aligned) | Implemented via shared 256-word scratchpad (`rtl/simt_data_memory.v`) with per-lane addresses and masked stores | `LSU_SCRATCHPAD` regression (`testbench/kernels/simt_lsu_tb.v`) |
+| Sub-word loads/stores (`lb`, `lh`, `lbu`, `lhu`, `sb`, `sh`) | Decoded, safely trapped as unsupported in `simt_top` | Illegal-instruction regression |
 | `jal` / `jalr` | Assembler/decoder support exists, but jump target selection and link-register write-back are not fully integrated | Not supported end to end |
 | `lui` / `auipc` | Assembler/decoder support exists, but U-type write-back is not fully integrated | Not supported end to end |
 | `TMC` / explicit `SPLIT` | Decoded, but not wired to change the active mask or trigger explicit splitting in `simt_top` | Not supported end to end |
@@ -70,6 +71,15 @@ This is **not** a complete or compliant RV32I processor. Treat the integrated ke
 Build outputs are generated under `build/`; performance reports are stored under `reports/`.
 
 ## Run tests
+
+Using `make` (wraps the scripts in `scripts/` and runs Verilator lint):
+
+```bash
+make test         # Run full 13-stage regression suite
+make lint         # Run Verilator lint on active RTL
+make python-test  # Run Python tool unit tests
+make clean        # Remove generated build/ directory
+```
 
 Run all discovered Python unit tests:
 

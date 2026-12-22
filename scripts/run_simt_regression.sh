@@ -26,6 +26,7 @@ COMMON_SOURCES=(
     rtl/simt_alu.v
     rtl/simt_lane.v
     rtl/simt_core.v
+    rtl/simt_data_memory.v
     rtl/simt_thread_mask.v
     rtl/simt_split.v
     rtl/ipdom_stack.v
@@ -491,6 +492,11 @@ run_testbench \
     "IPDOM_LOOKUP" \
     "testbench/unit/simt_ipdom_lookup_tb.v" \
     "ALL LOADABLE IPDOM LOOKUP TESTS PASSED"
+
+run_testbench \
+    "LSU_SCRATCHPAD" \
+    "testbench/kernels/simt_lsu_tb.v" \
+    "ALL LW/SW SCRATCHPAD TESTS PASSED"
 
 run_missing_ipdom_test
 run_stack_overflow_test

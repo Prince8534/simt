@@ -12,6 +12,8 @@ module simt_core (
 
     input wire reg_write,
     input wire lane_id_write,
+    input wire mem_to_reg,
+    input wire [31:0] lane_mem_read_data [0:7],
     input wire [7:0] thread_mask,
 
     output wire [31:0] lane_result [0:7],
@@ -47,6 +49,8 @@ module simt_core (
                 .immediate(immediate),
 
                 .reg_write(reg_write),
+                .mem_to_reg(mem_to_reg),
+                .mem_read_data(lane_mem_read_data[lane]),
 
                 .result(lane_result[lane]),
 

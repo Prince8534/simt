@@ -113,6 +113,7 @@ module simt_branch_divergence (
         .immediate(32'b0),
 
         .reg_write(1'b0),
+        .mem_to_reg(1'b0),
 
         // Reads are available for all lanes.
         // thread_mask controls writes in simt_lane.

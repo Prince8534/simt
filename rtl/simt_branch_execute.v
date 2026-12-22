@@ -38,6 +38,7 @@ module simt_branch_execute (
         .immediate(32'b0),
 
         .reg_write(1'b0),
+        .mem_to_reg(1'b0),
 
         // All lanes may read their registers.
         .thread_mask(8'b11111111),

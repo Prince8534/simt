@@ -1,5 +1,7 @@
 
-module simt_divergence_controller (
+module simt_divergence_controller #(
+    parameter STACK_DEPTH = 8
+) (
     input  wire        clk,
     input  wire        reset,
 
@@ -69,7 +71,9 @@ module simt_divergence_controller (
     reg update_top_path_state;
     reg new_path_state;
 
-    ipdom_stack ipdom (
+    ipdom_stack #(
+        .DEPTH(STACK_DEPTH)
+    ) ipdom (
         .clk(clk),
         .reset(reset),
 

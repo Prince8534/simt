@@ -1,5 +1,7 @@
 
-module ipdom_stack (
+module ipdom_stack #(
+    parameter DEPTH = 8
+) (
     input  wire        clk,
     input  wire        reset,
 
@@ -27,17 +29,19 @@ module ipdom_stack (
     output wire        full
 );
 
-    reg [31:0] branch_pc_stack         [0:7];
-    reg [7:0]  deferred_mask_stack     [0:7];
-    reg [31:0] deferred_pc_stack       [0:7];
-    reg [31:0] reconvergence_pc_stack  [0:7];
-    reg [7:0]  reconvergence_mask_stack[0:7];
-    reg        path_state_stack        [0:7];
+    reg [31:0] branch_pc_stack         [0:DEPTH-1];
+    reg [7:0]  deferred_mask_stack     [0:DEPTH-1];
+    reg [31:0] deferred_pc_stack       [0:DEPTH-1];
+    reg [31:0] reconvergence_pc_stack  [0:DEPTH-1];
+    reg [7:0]  reconvergence_mask_stack[0:DEPTH-1];
+    reg        path_state_stack        [0:DEPTH-1];
 
-    reg [3:0] stack_pointer;
+    localparam PTR_WIDTH = $clog2(DEPTH + 1);
 
-    assign empty = (stack_pointer == 4'd0);
-    assign full  = (stack_pointer == 4'd8);
+    reg [PTR_WIDTH-1:0] stack_pointer;
+
+    assign empty = (stack_pointer == {PTR_WIDTH{1'b0}});
+    assign full  = (stack_pointer == DEPTH[PTR_WIDTH-1:0]);
 
     always @(*) begin
         if (stack_pointer != 0) begin
@@ -73,9 +77,9 @@ module ipdom_stack (
 
     always @(posedge clk) begin
         if (reset) begin
-            stack_pointer <= 4'd0;
+            stack_pointer <= {PTR_WIDTH{1'b0}};
 
-            for (i = 0; i < 8; i = i + 1) begin
+            for (i = 0; i < DEPTH; i = i + 1) begin
                 branch_pc_stack[i] <= 32'b0;
                 deferred_mask_stack[i] <= 8'b0;
                 deferred_pc_stack[i] <= 32'b0;
@@ -92,10 +96,10 @@ module ipdom_stack (
             reconvergence_mask_stack[stack_pointer] <= push_reconvergence_mask;
             path_state_stack[stack_pointer] <= push_path_state;
 
-            stack_pointer <= stack_pointer + 4'd1;
+            stack_pointer <= stack_pointer + {{(PTR_WIDTH-1){1'b0}}, 1'b1};
         end
         else if (pop && !empty) begin
-            stack_pointer <= stack_pointer - 4'd1;
+            stack_pointer <= stack_pointer - {{(PTR_WIDTH-1){1'b0}}, 1'b1};
         end
         else if (update_top_path_state && !empty) begin
             path_state_stack[stack_pointer - 1] <= new_path_state;

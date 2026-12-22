@@ -14,6 +14,8 @@ module simt_lane (
     input wire [31:0] immediate,
 
     input wire reg_write,
+    input wire mem_to_reg,
+    input wire [31:0] mem_read_data,
 
     output wire [31:0] result,
 
@@ -111,6 +113,8 @@ module simt_lane (
 
             if (lane_id_write)
                 registers[rd] <= {29'b0, lane_id};
+            else if (mem_to_reg)
+                registers[rd] <= mem_read_data;
             else
                 registers[rd] <= alu_result;
 

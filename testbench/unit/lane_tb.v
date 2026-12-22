@@ -28,6 +28,8 @@ module simt_lane_tb;
         .alu_src_imm(alu_src_imm),
         .immediate(immediate),
         .reg_write(reg_write),
+        .mem_to_reg(1'b0),
+        .mem_read_data(32'd0),
         .result(result)
     );
 

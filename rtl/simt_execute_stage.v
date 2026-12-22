@@ -45,6 +45,7 @@ module simt_execute_stage (
         .immediate(immediate),
 
         .reg_write(reg_write),
+        .mem_to_reg(1'b0),
         .thread_mask(thread_mask),
 
         .lane_result(lane_result)

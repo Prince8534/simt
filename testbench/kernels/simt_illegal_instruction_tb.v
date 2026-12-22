@@ -204,8 +204,8 @@ module simt_illegal_instruction_tb;
         run_illegal_case(32'h001001F3, "BAD_EBREAK_RD");
 
         // Decoded by simt_decoder but unsupported end-to-end in simt_top.
-        run_unsupported_case(32'h00002183, "UNSUPPORTED_LW");
-        run_unsupported_case(32'h00302023, "UNSUPPORTED_SW");
+        run_unsupported_case(32'h00000183, "UNSUPPORTED_LB");
+        run_unsupported_case(32'h00300023, "UNSUPPORTED_SB");
         run_unsupported_case(32'h008001EF, "UNSUPPORTED_JAL");
         run_unsupported_case(32'h000081E7, "UNSUPPORTED_JALR");
         run_unsupported_case(32'h000011B7, "UNSUPPORTED_LUI");
