@@ -41,6 +41,10 @@ module divergence_controller_tb;
         .deferred_pc(deferred_pc),
         .reconvergence_pc(reconvergence_pc),
 
+        .join_owner_branch_pc(32'd0),
+        .join_reconvergence_pc(32'd0),
+        .join_metadata_found(1'b0),
+
         .next_thread_mask(next_thread_mask),
         .next_pc(next_pc),
 
@@ -163,7 +167,7 @@ module divergence_controller_tb;
         $display("stack_pop        = %b", stack_pop);
 
         $display("join_path_state       = %b",
-                 dut.join_path_state);
+                 dut.normal_join_path_state);
         $display("update_top_path_state = %b",
                  dut.update_top_path_state);
         $display("new_path_state        = %b",

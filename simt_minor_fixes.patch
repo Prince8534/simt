@@ -1,0 +1,752 @@
+diff --git a/LICENSE b/LICENSE
+new file mode 100644
+index 0000000..906fa6a
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2026 Prince Kumar
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/README.md b/README.md
+index 6a97dc1..9e9bc84 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,7 @@
+ # 8-Lane SIMT Processor in Verilog
+ 
++[![SIMT Regression](https://github.com/Prince8534/simt/actions/workflows/regression.yml/badge.svg)](https://github.com/Prince8534/simt/actions/workflows/regression.yml)
++
+ An educational, simulation-oriented Single Instruction, Multiple Threads (SIMT) processor. The integrated design has one shared instruction stream and program counter, eight lane-local register files and ALUs, per-lane branch predicates, active-lane masking, and nested control-flow reconvergence.
+ 
+ The repository includes an integrated simulation top, standalone subsystem experiments, an assembler and IPDOM metadata tools, kernel testbenches, waveform instrumentation, and a performance-report generator.
+@@ -19,7 +21,7 @@ The integrated `simt_top` design currently demonstrates:
+ - A custom `laneid` instruction that writes each active lane's lane index to a destination register.
+ - Cycle-based useful-lane, masked-lane, and efficiency metrics.
+ 
+-The checked-in kernels cover uniform execution, a single divergent branch, nested divergence, and register-based eight-lane vector addition. The regression suite also exercises uniform-taken and uniform-fall-through branches, kernel halt, malformed instructions, lane ID, IPDOM lookup, and missing-IPDOM rejection.
++The checked-in kernels cover uniform execution, a single divergent branch, nested divergence, and register-based eight-lane vector addition. The regression suite also exercises uniform-taken and uniform-fall-through branches, kernel halt, malformed instructions, lane ID, IPDOM lookup, missing-IPDOM rejection, and IPDOM stack-overflow rejection.
+ 
+ These are simulation results, not FPGA validation.
+ 
+@@ -81,7 +83,7 @@ Run the complete regression:
+ ./scripts/run_simt_regression.sh
+ ```
+ 
+-The regression script checks required tools and source files, runs Python tests, builds and simulates the example kernels, executes focused HDL regressions, checks the missing-IPDOM negative case, and validates performance logs before generating reports. It currently has 13 numbered stages.
++The regression script checks required tools and source files, runs Python tests, builds and simulates the example kernels, executes focused HDL regressions (including IPDOM lookup), checks the missing-IPDOM and stack-overflow negative cases, and validates performance logs before writing reports to `build/reports/` (set `UPDATE_REPORTS=1` to update tracked files under `reports/`). It currently has 13 numbered stages.
+ 
+ Build and run a supported kernel with generated IPDOM metadata:
+ 
+@@ -219,6 +221,10 @@ This is a learning prototype, not a general-purpose GPU or a complete RISC-V imp
+ 
+ The repository's `docs/SIMT_Core_Technical_Report.md` documents the architecture, implementation decisions, verification methodology, simulation metrics, limitations, and reproduction steps.
+ 
++## License
++
++This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
++
+ ## Author
+ 
+ Prince
+diff --git a/rtl/simt_branch_divergence.v b/rtl/simt_branch_divergence.v
+index d1e4fae..59d5fd2 100644
+--- a/rtl/simt_branch_divergence.v
++++ b/rtl/simt_branch_divergence.v
+@@ -206,6 +206,10 @@ module simt_branch_divergence (
+         .deferred_pc(deferred_pc),
+         .reconvergence_pc(reconvergence_pc),
+ 
++        .join_owner_branch_pc(32'd0),
++        .join_reconvergence_pc(32'd0),
++        .join_metadata_found(1'b0),
++
+         .next_thread_mask(controller_next_mask),
+         .next_pc(controller_next_pc),
+ 
+diff --git a/rtl/simt_control_flow.v b/rtl/simt_control_flow.v
+index e87d255..9ab4f30 100644
+--- a/rtl/simt_control_flow.v
++++ b/rtl/simt_control_flow.v
+@@ -104,6 +104,10 @@ module simt_control_flow (
+         .deferred_pc(deferred_pc),
+         .reconvergence_pc(reconvergence_pc),
+ 
++        .join_owner_branch_pc(32'd0),
++        .join_reconvergence_pc(32'd0),
++        .join_metadata_found(1'b0),
++
+         .next_thread_mask(controller_next_mask),
+         .next_pc(controller_next_pc),
+ 
+diff --git a/rtl/simt_divergence_controller.v b/rtl/simt_divergence_controller.v
+index 6669913..9bdd7c4 100644
+--- a/rtl/simt_divergence_controller.v
++++ b/rtl/simt_divergence_controller.v
+@@ -66,8 +66,6 @@ module simt_divergence_controller (
+     reg stack_pop_int;
+ 
+     wire normal_join_path_state;
+-    wire join_path_state;
+-    assign join_path_state = normal_join_path_state;
+     reg update_top_path_state;
+     reg new_path_state;
+ 
+@@ -138,10 +136,9 @@ module simt_divergence_controller (
+     wire join_metadata_valid;
+     wire join_matches_top;
+ 
+-    // An unconnected legacy input does not activate
+-    // owner-aware handling.
++    // Legacy instances explicitly tie join_metadata_found to 1'b0.
+     assign join_metadata_valid =
+-        (join_metadata_found === 1'b1);
++        (join_metadata_found == 1'b1);
+ 
+     assign join_matches_top =
+         join_metadata_valid &&
+diff --git a/rtl/simt_masked_execute.v b/rtl/simt_masked_execute.v
+index 87da494..8476aad 100644
+--- a/rtl/simt_masked_execute.v
++++ b/rtl/simt_masked_execute.v
+@@ -59,6 +59,10 @@ module simt_masked_execute (
+         .deferred_pc(deferred_pc),
+         .reconvergence_pc(reconvergence_pc),
+ 
++        .join_owner_branch_pc(32'd0),
++        .join_reconvergence_pc(32'd0),
++        .join_metadata_found(1'b0),
++
+         .next_thread_mask(controller_next_mask),
+         .next_pc(controller_next_pc),
+ 
+diff --git a/rtl/simt_top.v b/rtl/simt_top.v
+index 4eeb4a6..79adeb2 100644
+--- a/rtl/simt_top.v
++++ b/rtl/simt_top.v
+@@ -49,6 +49,7 @@ module simt_top (
+     end
+ 
+     wire [31:0] control_next_pc;
++    // Alias retained for hierarchical inspection by kernel/integration testbenches.
+     wire [31:0] next_pc;
+     wire [7:0] control_next_mask;
+ 
+@@ -136,7 +137,7 @@ module simt_top (
+ 
+     assign fault_illegal = illegal || unsupported_instruction;
+ 
+-    assign branch_instr = branch && !fault_illegal;
++    assign branch_instr = branch && !halted && !fault_illegal;
+ 
+     wire [2:0] branch_type;
+     assign branch_type = instruction[14:12];
+@@ -178,7 +179,7 @@ module simt_top (
+         .rs1(rs1),
+         .rs2(rs2),
+         .rd(rd),
+-        .alu_control(alu_control[3:0]),
++        .alu_control(alu_control[3:0]), // simt_decoder emits ALU_ADD..ALU_AND (0..9)
+         .alu_src_imm(lane_alu_src_imm),
+         .immediate(immediate),
+         .reg_write(core_reg_write),
+@@ -240,7 +241,7 @@ module simt_top (
+         .branch_immediate(immediate),
+         .thread_mask(thread_mask_reg),
+         .predicate_mask(predicate_mask),
+-        .branch_instr(branch && !fault_illegal),
++        .branch_instr(branch && !halted && !fault_illegal),
+         .reconvergence_pc(reconvergence_pc),
+         .taken_pc(taken_pc),
+         .deferred_pc(deferred_pc),
+@@ -319,8 +320,8 @@ module simt_top (
+             thread_mask_reg <= control_next_mask;
+     end
+ 
+-    assign divergence = cfg_divergence;
+-    assign split = cfg_split;
++    assign divergence = cfg_divergence && !halted;
++    assign split = cfg_split && !halted;
+ 
+     // --------------------------------------------------------
+     // SIMULATION-TIME IPDOM SAFETY CHECK
+diff --git a/scripts/run_simt_regression.sh b/scripts/run_simt_regression.sh
+index 8bfeb91..c7b52c6 100755
+--- a/scripts/run_simt_regression.sh
++++ b/scripts/run_simt_regression.sh
+@@ -15,7 +15,7 @@ LOG_DIR="build/logs"
+ BRANCH_METADATA="build/metadata/simt_branch_metadata.mem"
+ JOIN_METADATA="build/metadata/simt_join_metadata.mem"
+ 
+-mkdir -p "$LOG_DIR" build/metadata build/kernels build/waveforms
++mkdir -p "$LOG_DIR" build/metadata build/kernels build/waveforms build/reports
+ 
+ # ------------------------------------------------------------
+ # Common RTL sources
+@@ -371,13 +371,17 @@ fi
+ # ------------------------------------------------------------
+ # 7. Uniform branch and JOIN ownership regression
+ #
+-# Uses the nested kernel's generated metadata. Do not replace
+-# those files before this test.
++# Self-contained: ensures nested kernel HEX and metadata exist.
+ # ------------------------------------------------------------
+ 
+ echo
+ echo "[7/13] Running uniform branch JOIN regression..."
+ 
++if check_files testbench/kernels/simt_uniform_branch_tb.v kernels/simt_nested_kernel.asm; then
++    bash ./scripts/build_simt_kernel.sh kernels/simt_nested_kernel.asm \
++        >"$LOG_DIR/uniform_branch_setup.log" 2>&1 || true
++fi
++
+ if check_files testbench/kernels/simt_uniform_branch_tb.v build/kernels/simt_nested_kernel.hex \
+     "$BRANCH_METADATA" "$JOIN_METADATA"; then
+     run_testbench \
+@@ -483,6 +487,11 @@ run_testbench \
+     "testbench/unit/divergence_controller_tb.v" \
+     "ONE-LEVEL DIVERGENCE TEST COMPLETE"
+ 
++run_testbench \
++    "IPDOM_LOOKUP" \
++    "testbench/unit/simt_ipdom_lookup_tb.v" \
++    "ALL LOADABLE IPDOM LOOKUP TESTS PASSED"
++
+ run_missing_ipdom_test
+ run_stack_overflow_test
+ 
+@@ -493,12 +502,17 @@ run_stack_overflow_test
+ echo
+ echo "[13/13] Validating kernel metrics and generating performance reports..."
+ 
++REPORT_DIR="build/reports"
++if [[ "${UPDATE_REPORTS:-0}" -eq 1 ]]; then
++    REPORT_DIR="reports"
++fi
++
+ if [[ "$FAIL_COUNT" -eq 0 ]]; then
+     if python3 tools/simt_performance_analyzer.py \
+         --log-dir "$LOG_DIR" \
+         --lanes 8 \
+-        --csv reports/simt_performance.csv \
+-        --markdown reports/simt_performance_report.md; then
++        --csv "$REPORT_DIR/simt_performance.csv" \
++        --markdown "$REPORT_DIR/simt_performance_report.md"; then
+         pass "SIMT performance analysis"
+     else
+         fail "SIMT performance analysis"
+diff --git a/simt_nested_divergence_tb.v b/simt_nested_divergence_tb.v
+deleted file mode 100644
+index db83945..0000000
+--- a/simt_nested_divergence_tb.v
++++ /dev/null
+@@ -1,453 +0,0 @@
+-
+-module simt_nested_divergence_tb;
+-
+-    reg clk;
+-    reg reset;
+-
+-    wire [31:0] current_pc;
+-    wire [31:0] instruction;
+-    wire [7:0] thread_mask;
+-    wire [7:0] predicate_mask;
+-
+-    wire branch_instr;
+-    wire divergence;
+-    wire split;
+-    wire stack_push;
+-    wire stack_pop;
+-
+-    integer errors;
+-
+-    simt_top dut (
+-        .clk(clk),
+-        .reset(reset),
+-        .current_pc(current_pc),
+-        .instruction(instruction),
+-        .thread_mask(thread_mask),
+-        .predicate_mask(predicate_mask),
+-        .branch_instr(branch_instr),
+-        .divergence(divergence),
+-        .split(split),
+-        .stack_push(stack_push),
+-        .stack_pop(stack_pop)
+-    );
+-
+-    initial begin
+-        clk = 1'b0;
+-        forever #5 clk = ~clk;
+-    end
+-
+-    task check;
+-        input condition;
+-        input [8*100-1:0] message;
+-        begin
+-            if (condition)
+-                $display("PASS: %0s", message);
+-            else begin
+-                $display("FAIL: %0s", message);
+-                errors = errors + 1;
+-            end
+-        end
+-    endtask
+-
+-    initial begin
+-        errors = 0;
+-        reset = 1'b1;
+-
+-        $display("");
+-        $display("========================================");
+-        $display(" SIMT NESTED DIVERGENCE TEST");
+-        $display("========================================");
+-
+-        #12;
+-        reset = 1'b0;
+-
+-        // Program layout:
+-        // 0x00: outer BEQ -> 0x20
+-        // 0x04: outer deferred-path NOP
+-        // 0x08: outer deferred-path NOP
+-        // 0x0C: outer JOIN #2 -> 0x40
+-        //
+-        // 0x20: inner BEQ -> 0x30
+-        // 0x24: inner deferred-path NOP
+-        // 0x28: inner JOIN #2 -> 0x34
+-        //
+-        // 0x30: inner JOIN #1 -> 0x24
+-        // 0x34: inner reconvergence NOP
+-        // 0x38: NOP
+-        // 0x3C: outer JOIN #1 -> 0x04
+-        // 0x40: final NOP
+-
+-        dut.frontend.instruction_memory.memory[0] =
+-            32'h02208063; // BEQ x1,x2,+0x20
+-
+-        dut.frontend.instruction_memory.memory[1] =
+-            32'h00000013; // NOP
+-
+-        dut.frontend.instruction_memory.memory[2] =
+-            32'h00000013; // NOP
+-
+-        dut.frontend.instruction_memory.memory[3] =
+-            32'h0000200B; // Outer JOIN #2
+-
+-        dut.frontend.instruction_memory.memory[8] =
+-            32'h00418863; // BEQ x3,x4,+0x10
+-
+-        dut.frontend.instruction_memory.memory[9] =
+-            32'h00000013; // NOP at 0x24
+-
+-        dut.frontend.instruction_memory.memory[10] =
+-            32'h0000200B; // Inner JOIN #2 at 0x28
+-
+-        dut.frontend.instruction_memory.memory[12] =
+-            32'h0000200B; // Inner JOIN #1 at 0x30
+-
+-        dut.frontend.instruction_memory.memory[13] =
+-            32'h00000013; // NOP at 0x34
+-
+-        dut.frontend.instruction_memory.memory[14] =
+-            32'h00000013; // NOP at 0x38
+-
+-        dut.frontend.instruction_memory.memory[15] =
+-            32'h0000200B; // Outer JOIN #1 at 0x3C
+-
+-        dut.frontend.instruction_memory.memory[16] =
+-            32'h00000013; // NOP at 0x40
+-
+-        // Outer BEQ: taken lanes 0,1,4,5.
+-        dut.core.LANES[0].lane_unit.registers[1] = 10;
+-        dut.core.LANES[0].lane_unit.registers[2] = 10;
+-
+-        dut.core.LANES[1].lane_unit.registers[1] = 20;
+-        dut.core.LANES[1].lane_unit.registers[2] = 20;
+-
+-        dut.core.LANES[2].lane_unit.registers[1] = 30;
+-        dut.core.LANES[2].lane_unit.registers[2] = 99;
+-
+-        dut.core.LANES[3].lane_unit.registers[1] = 40;
+-        dut.core.LANES[3].lane_unit.registers[2] = 99;
+-
+-        dut.core.LANES[4].lane_unit.registers[1] = 50;
+-        dut.core.LANES[4].lane_unit.registers[2] = 50;
+-
+-        dut.core.LANES[5].lane_unit.registers[1] = 60;
+-        dut.core.LANES[5].lane_unit.registers[2] = 60;
+-
+-        dut.core.LANES[6].lane_unit.registers[1] = 70;
+-        dut.core.LANES[6].lane_unit.registers[2] = 99;
+-
+-        dut.core.LANES[7].lane_unit.registers[1] = 80;
+-        dut.core.LANES[7].lane_unit.registers[2] = 99;
+-
+-        // Inner BEQ: lanes 0 and 4 are equal.
+-        // The active outer-taken lanes 1 and 5 are not equal.
+-        dut.core.LANES[0].lane_unit.registers[3] = 10;
+-        dut.core.LANES[0].lane_unit.registers[4] = 10;
+-
+-        dut.core.LANES[1].lane_unit.registers[3] = 20;
+-        dut.core.LANES[1].lane_unit.registers[4] = 99;
+-
+-        dut.core.LANES[2].lane_unit.registers[3] = 30;
+-        dut.core.LANES[2].lane_unit.registers[4] = 99;
+-
+-        dut.core.LANES[3].lane_unit.registers[3] = 40;
+-        dut.core.LANES[3].lane_unit.registers[4] = 99;
+-
+-        dut.core.LANES[4].lane_unit.registers[3] = 50;
+-        dut.core.LANES[4].lane_unit.registers[4] = 50;
+-
+-        dut.core.LANES[5].lane_unit.registers[3] = 60;
+-        dut.core.LANES[5].lane_unit.registers[4] = 99;
+-
+-        dut.core.LANES[6].lane_unit.registers[3] = 70;
+-        dut.core.LANES[6].lane_unit.registers[4] = 99;
+-
+-        dut.core.LANES[7].lane_unit.registers[3] = 80;
+-        dut.core.LANES[7].lane_unit.registers[4] = 99;
+-
+-        #1;
+-
+-        // ====================================================
+-        // 1. OUTER SPLIT
+-        // ====================================================
+-
+-        $display("");
+-        $display("1. OUTER SPLIT");
+-        $display(
+-            "PC=%08h predicate=%08b next_pc=%08h",
+-            current_pc, predicate_mask, dut.next_pc
+-        );
+-
+-        check(current_pc === 32'h00000000,
+-              "Outer branch at 0x00");
+-
+-        check(predicate_mask === 8'b00110011,
+-              "Outer predicate mask");
+-
+-        check(divergence === 1'b1,
+-              "Outer divergence detected");
+-
+-        check(dut.next_pc === 32'h00000020,
+-              "Outer target is 0x20");
+-
+-        // Verify compiler-generated IPDOM metadata.
+-        check(dut.metadata_found === 1'b1,
+-              "Outer branch IPDOM metadata found");
+-
+-        check(dut.reconvergence_pc === 32'h00000040,
+-              "Outer IPDOM reconvergence is 0x40");
+-
+-        check(
+-            !(dut.cfg_split && !dut.metadata_found),
+-            "Outer split has valid IPDOM metadata"
+-        );
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000020,
+-              "Outer taken path reached");
+-
+-        check(thread_mask === 8'b00110011,
+-              "Outer taken mask applied");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 1,
+-              "Outer stack entry pushed");
+-
+-        // ====================================================
+-        // 2. INNER SPLIT
+-        // ====================================================
+-
+-        #1;
+-
+-        $display("");
+-        $display("2. INNER SPLIT");
+-        $display(
+-            "PC=%08h predicate=%08b next_pc=%08h",
+-            current_pc, predicate_mask, dut.next_pc
+-        );
+-
+-        check(instruction === 32'h00418863,
+-              "Inner BEQ fetched");
+-
+-        check(predicate_mask === 8'b00010001,
+-              "Inner predicate mask");
+-
+-        check(divergence === 1'b1,
+-              "Inner divergence detected");
+-
+-        check(dut.next_pc === 32'h00000030,
+-              "Inner target is 0x30");
+-
+-        // Verify compiler-generated IPDOM metadata.
+-        check(dut.metadata_found === 1'b1,
+-              "Inner branch IPDOM metadata found");
+-
+-        check(dut.reconvergence_pc === 32'h00000034,
+-              "Inner IPDOM reconvergence is 0x34");
+-
+-        check(
+-            !(dut.cfg_split && !dut.metadata_found),
+-            "Inner split has valid IPDOM metadata"
+-        );
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000030,
+-              "Inner taken path reached");
+-
+-        check(thread_mask === 8'b00010001,
+-              "Inner taken mask applied");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 2,
+-              "Nested stack depth is two");
+-
+-        // ====================================================
+-        // 3. INNER JOIN #1
+-        // ====================================================
+-
+-        #1;
+-
+-        $display("");
+-        $display("3. INNER JOIN #1");
+-        $display(
+-            "PC=%08h instruction=%08h next_pc=%08h mask=%08b",
+-            current_pc, instruction, dut.next_pc, thread_mask
+-        );
+-
+-        check(instruction === 32'h0000200B,
+-              "Inner JOIN #1 fetched");
+-
+-        check(dut.next_pc === 32'h00000024,
+-              "Inner deferred PC selected");
+-
+-        check(stack_pop === 1'b0,
+-              "Inner JOIN #1 does not pop");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000024,
+-              "Inner deferred path begins");
+-
+-        check(thread_mask === 8'b00100010,
+-              "Inner deferred mask applied");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 2,
+-              "Both stack entries remain");
+-
+-        check(instruction === 32'h00000013,
+-              "NOP fetched at 0x24");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000028,
+-              "Inner JOIN #2 address reached");
+-
+-        // ====================================================
+-        // 4. INNER JOIN #2
+-        // ====================================================
+-
+-        #1;
+-
+-        $display("");
+-        $display("4. INNER JOIN #2");
+-        $display(
+-            "PC=%08h instruction=%08h next_pc=%08h mask=%08b pop=%b",
+-            current_pc, instruction, dut.next_pc, thread_mask, stack_pop
+-        );
+-
+-        check(instruction === 32'h0000200B,
+-              "Inner JOIN #2 fetched");
+-
+-        check(dut.next_pc === 32'h00000034,
+-              "Inner reconvergence PC selected");
+-
+-        check(stack_pop === 1'b1,
+-              "Inner JOIN #2 pops top entry");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000034,
+-              "Inner reconvergence reached");
+-
+-        check(thread_mask === 8'b00110011,
+-              "Outer taken mask restored");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 1,
+-              "Outer stack entry preserved");
+-
+-        // Execute NOPs at 0x34 and 0x38.
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000038,
+-              "NOP at 0x34 executed");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h0000003C,
+-              "Outer JOIN #1 address reached");
+-
+-        // ====================================================
+-        // 5. OUTER JOIN #1
+-        // ====================================================
+-
+-        #1;
+-
+-        $display("");
+-        $display("5. OUTER JOIN #1");
+-        $display(
+-            "PC=%08h instruction=%08h next_pc=%08h mask=%08b pop=%b",
+-            current_pc, instruction, dut.next_pc, thread_mask, stack_pop
+-        );
+-
+-        check(instruction === 32'h0000200B,
+-              "Outer JOIN #1 fetched");
+-
+-        check(dut.next_pc === 32'h00000004,
+-              "Outer deferred PC selected");
+-
+-        check(stack_pop === 1'b0,
+-              "Outer JOIN #1 does not pop");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000004,
+-              "Outer deferred path reached");
+-
+-        check(thread_mask === 8'b11001100,
+-              "Outer deferred mask applied");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 1,
+-              "Outer stack entry remains");
+-
+-        // Execute NOPs at 0x04 and 0x08.
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000008,
+-              "Outer deferred NOP at 0x04 executed");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h0000000C,
+-              "Outer JOIN #2 address reached");
+-
+-        // ====================================================
+-        // 6. OUTER JOIN #2
+-        // ====================================================
+-
+-        #1;
+-
+-        $display("");
+-        $display("6. OUTER JOIN #2");
+-        $display(
+-            "PC=%08h instruction=%08h next_pc=%08h mask=%08b pop=%b",
+-            current_pc, instruction, dut.next_pc, thread_mask, stack_pop
+-        );
+-
+-        check(instruction === 32'h0000200B,
+-              "Outer JOIN #2 fetched");
+-
+-        check(dut.next_pc === 32'h00000040,
+-              "Outer reconvergence PC selected");
+-
+-        check(stack_pop === 1'b1,
+-              "Outer JOIN #2 pops final entry");
+-
+-        @(posedge clk);
+-        #1;
+-
+-        check(current_pc === 32'h00000040,
+-              "Outer reconvergence reached");
+-
+-        check(thread_mask === 8'b11111111,
+-              "All lanes restored");
+-
+-        check(dut.divergence_controller.ipdom.stack_pointer == 0,
+-              "IPDOM stack is empty");
+-
+-        // ====================================================
+-        // FINAL RESULT
+-        // ====================================================
+-
+-        $display("");
+-        $display("========================================");
+-
+-        if (errors == 0)
+-            $display("ALL NESTED DIVERGENCE CHECKS PASSED");
+-        else
+-            $display("NESTED DIVERGENCE FAILURES: %0d", errors);
+-
+-        $display("========================================");
+-
+-        $finish;
+-    end
+-
+-endmodule
+diff --git a/testbench/unit/divergence_controller_tb.v b/testbench/unit/divergence_controller_tb.v
+index 261e622..6f8275a 100644
+--- a/testbench/unit/divergence_controller_tb.v
++++ b/testbench/unit/divergence_controller_tb.v
+@@ -41,6 +41,10 @@ module divergence_controller_tb;
+         .deferred_pc(deferred_pc),
+         .reconvergence_pc(reconvergence_pc),
+ 
++        .join_owner_branch_pc(32'd0),
++        .join_reconvergence_pc(32'd0),
++        .join_metadata_found(1'b0),
++
+         .next_thread_mask(next_thread_mask),
+         .next_pc(next_pc),
+ 
+@@ -163,7 +167,7 @@ module divergence_controller_tb;
+         $display("stack_pop        = %b", stack_pop);
+ 
+         $display("join_path_state       = %b",
+-                 dut.join_path_state);
++                 dut.normal_join_path_state);
+         $display("update_top_path_state = %b",
+                  dut.update_top_path_state);
+         $display("new_path_state        = %b",
+diff --git a/testbench/unit/nested_divergence_tb.v b/testbench/unit/nested_divergence_tb.v
+index e7abeb7..289e67f 100644
+--- a/testbench/unit/nested_divergence_tb.v
++++ b/testbench/unit/nested_divergence_tb.v
+@@ -41,6 +41,10 @@ module nested_divergence_tb;
+         .deferred_pc(deferred_pc),
+         .reconvergence_pc(reconvergence_pc),
+ 
++        .join_owner_branch_pc(32'd0),
++        .join_reconvergence_pc(32'd0),
++        .join_metadata_found(1'b0),
++
+         .next_thread_mask(next_thread_mask),
+         .next_pc(next_pc),
+ 

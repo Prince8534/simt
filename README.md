@@ -1,5 +1,7 @@
 # 8-Lane SIMT Processor in Verilog
 
+[![SIMT Regression](https://github.com/Prince8534/simt/actions/workflows/regression.yml/badge.svg)](https://github.com/Prince8534/simt/actions/workflows/regression.yml)
+
 An educational, simulation-oriented Single Instruction, Multiple Threads (SIMT) processor. The integrated design has one shared instruction stream and program counter, eight lane-local register files and ALUs, per-lane branch predicates, active-lane masking, and nested control-flow reconvergence.
 
 The repository includes an integrated simulation top, standalone subsystem experiments, an assembler and IPDOM metadata tools, kernel testbenches, waveform instrumentation, and a performance-report generator.
@@ -19,7 +21,7 @@ The integrated `simt_top` design currently demonstrates:
 - A custom `laneid` instruction that writes each active lane's lane index to a destination register.
 - Cycle-based useful-lane, masked-lane, and efficiency metrics.
 
-The checked-in kernels cover uniform execution, a single divergent branch, nested divergence, and register-based eight-lane vector addition. The regression suite also exercises uniform-taken and uniform-fall-through branches, kernel halt, malformed instructions, lane ID, IPDOM lookup, and missing-IPDOM rejection.
+The checked-in kernels cover uniform execution, a single divergent branch, nested divergence, and register-based eight-lane vector addition. The regression suite also exercises uniform-taken and uniform-fall-through branches, kernel halt, malformed instructions, lane ID, IPDOM lookup, missing-IPDOM rejection, and IPDOM stack-overflow rejection.
 
 These are simulation results, not FPGA validation.
 
@@ -81,7 +83,7 @@ Run the complete regression:
 ./scripts/run_simt_regression.sh
 ```
 
-The regression script checks required tools and source files, runs Python tests, builds and simulates the example kernels, executes focused HDL regressions, checks the missing-IPDOM negative case, and validates performance logs before generating reports. It currently has 13 numbered stages.
+The regression script checks required tools and source files, runs Python tests, builds and simulates the example kernels, executes focused HDL regressions (including IPDOM lookup), checks the missing-IPDOM and stack-overflow negative cases, and validates performance logs before writing reports to `build/reports/` (set `UPDATE_REPORTS=1` to update tracked files under `reports/`). It currently has 13 numbered stages.
 
 Build and run a supported kernel with generated IPDOM metadata:
 
@@ -218,6 +220,10 @@ This is a learning prototype, not a general-purpose GPU or a complete RISC-V imp
 ## Technical report
 
 The repository's `docs/SIMT_Core_Technical_Report.md` documents the architecture, implementation decisions, verification methodology, simulation metrics, limitations, and reproduction steps.
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
 
 ## Author
 

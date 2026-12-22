@@ -15,7 +15,7 @@ LOG_DIR="build/logs"
 BRANCH_METADATA="build/metadata/simt_branch_metadata.mem"
 JOIN_METADATA="build/metadata/simt_join_metadata.mem"
 
-mkdir -p "$LOG_DIR" build/metadata build/kernels build/waveforms
+mkdir -p "$LOG_DIR" build/metadata build/kernels build/waveforms build/reports
 
 # ------------------------------------------------------------
 # Common RTL sources
@@ -371,12 +371,16 @@ fi
 # ------------------------------------------------------------
 # 7. Uniform branch and JOIN ownership regression
 #
-# Uses the nested kernel's generated metadata. Do not replace
-# those files before this test.
+# Self-contained: ensures nested kernel HEX and metadata exist.
 # ------------------------------------------------------------
 
 echo
 echo "[7/13] Running uniform branch JOIN regression..."
+
+if check_files testbench/kernels/simt_uniform_branch_tb.v kernels/simt_nested_kernel.asm; then
+    bash ./scripts/build_simt_kernel.sh kernels/simt_nested_kernel.asm \
+        >"$LOG_DIR/uniform_branch_setup.log" 2>&1 || true
+fi
 
 if check_files testbench/kernels/simt_uniform_branch_tb.v build/kernels/simt_nested_kernel.hex \
     "$BRANCH_METADATA" "$JOIN_METADATA"; then
@@ -483,6 +487,11 @@ run_testbench \
     "testbench/unit/divergence_controller_tb.v" \
     "ONE-LEVEL DIVERGENCE TEST COMPLETE"
 
+run_testbench \
+    "IPDOM_LOOKUP" \
+    "testbench/unit/simt_ipdom_lookup_tb.v" \
+    "ALL LOADABLE IPDOM LOOKUP TESTS PASSED"
+
 run_missing_ipdom_test
 run_stack_overflow_test
 
@@ -493,12 +502,17 @@ run_stack_overflow_test
 echo
 echo "[13/13] Validating kernel metrics and generating performance reports..."
 
+REPORT_DIR="build/reports"
+if [[ "${UPDATE_REPORTS:-0}" -eq 1 ]]; then
+    REPORT_DIR="reports"
+fi
+
 if [[ "$FAIL_COUNT" -eq 0 ]]; then
     if python3 tools/simt_performance_analyzer.py \
         --log-dir "$LOG_DIR" \
         --lanes 8 \
-        --csv reports/simt_performance.csv \
-        --markdown reports/simt_performance_report.md; then
+        --csv "$REPORT_DIR/simt_performance.csv" \
+        --markdown "$REPORT_DIR/simt_performance_report.md"; then
         pass "SIMT performance analysis"
     else
         fail "SIMT performance analysis"

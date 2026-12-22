@@ -66,8 +66,6 @@ module simt_divergence_controller (
     reg stack_pop_int;
 
     wire normal_join_path_state;
-    wire join_path_state;
-    assign join_path_state = normal_join_path_state;
     reg update_top_path_state;
     reg new_path_state;
 
@@ -138,10 +136,9 @@ module simt_divergence_controller (
     wire join_metadata_valid;
     wire join_matches_top;
 
-    // An unconnected legacy input does not activate
-    // owner-aware handling.
+    // Legacy instances explicitly tie join_metadata_found to 1'b0.
     assign join_metadata_valid =
-        (join_metadata_found === 1'b1);
+        (join_metadata_found == 1'b1);
 
     assign join_matches_top =
         join_metadata_valid &&

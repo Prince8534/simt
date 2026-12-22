@@ -59,6 +59,10 @@ module simt_masked_execute (
         .deferred_pc(deferred_pc),
         .reconvergence_pc(reconvergence_pc),
 
+        .join_owner_branch_pc(32'd0),
+        .join_reconvergence_pc(32'd0),
+        .join_metadata_found(1'b0),
+
         .next_thread_mask(controller_next_mask),
         .next_pc(controller_next_pc),
 

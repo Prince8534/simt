@@ -49,6 +49,7 @@ module simt_top (
     end
 
     wire [31:0] control_next_pc;
+    // Alias retained for hierarchical inspection by kernel/integration testbenches.
     wire [31:0] next_pc;
     wire [7:0] control_next_mask;
 
@@ -136,7 +137,7 @@ module simt_top (
 
     assign fault_illegal = illegal || unsupported_instruction;
 
-    assign branch_instr = branch && !fault_illegal;
+    assign branch_instr = branch && !halted && !fault_illegal;
 
     wire [2:0] branch_type;
     assign branch_type = instruction[14:12];
@@ -178,7 +179,7 @@ module simt_top (
         .rs1(rs1),
         .rs2(rs2),
         .rd(rd),
-        .alu_control(alu_control[3:0]),
+        .alu_control(alu_control[3:0]), // simt_decoder emits ALU_ADD..ALU_AND (0..9)
         .alu_src_imm(lane_alu_src_imm),
         .immediate(immediate),
         .reg_write(core_reg_write),
@@ -240,7 +241,7 @@ module simt_top (
         .branch_immediate(immediate),
         .thread_mask(thread_mask_reg),
         .predicate_mask(predicate_mask),
-        .branch_instr(branch && !fault_illegal),
+        .branch_instr(branch && !halted && !fault_illegal),
         .reconvergence_pc(reconvergence_pc),
         .taken_pc(taken_pc),
         .deferred_pc(deferred_pc),
@@ -319,8 +320,8 @@ module simt_top (
             thread_mask_reg <= control_next_mask;
     end
 
-    assign divergence = cfg_divergence;
-    assign split = cfg_split;
+    assign divergence = cfg_divergence && !halted;
+    assign split = cfg_split && !halted;
 
     // --------------------------------------------------------
     // SIMULATION-TIME IPDOM SAFETY CHECK
