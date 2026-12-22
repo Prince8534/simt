@@ -231,6 +231,14 @@ This is a learning prototype, not a general-purpose GPU or a complete RISC-V imp
 
 The repository's `docs/SIMT_Core_Technical_Report.md` documents the architecture, implementation decisions, verification methodology, simulation metrics, limitations, and reproduction steps.
 
+## Vivado synthesis notes (ZCU104 / `xczu7ev-ffvc1156-2-e`)
+
+Out-of-context synthesis ran via `scripts/synth_vivado.tcl` with `-verilog_define SYNTHESIS=1` and a 10.0 ns (`100 MHz`) target clock:
+
+- **Status:** Completed with **0 errors, 0 critical warnings** (7m24s elapsed).
+- **Post-synthesis cell usage:** 4,385 LUTs (`LUT1`: 191, `LUT2`: 188, `LUT3`: 3,898, `LUT4`: 73, `LUT5`: 3, `LUT6`: 32), 222 `FDRE`, 564 `CARRY8`, 0 BRAM, 0 DSP.
+- **Important caveat:** Because `simt_instruction_memory` currently has no hardware write port or preloaded instruction image at synthesis time, Vivado constant-propagated instruction fetches and pruned `simt_core`, `simt_data_memory`, `simt_divergence_controller`, and `simt_ipdom_lookup`. The cell count above is therefore dominated by `simt_metrics` (5,120 / 5,171 cells) due to its combinational 64-bit efficiency division. Full FPGA utilization and timing closure require connecting an initialized/external instruction memory and keeping `simt_metrics` simulation-only (or replacing the combinational divider).
+
 ## License
 
 This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
