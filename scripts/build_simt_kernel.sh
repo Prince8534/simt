@@ -92,7 +92,7 @@ for file in \
     rtl/simt_decoder.v \
     rtl/simt_alu.v \
     rtl/simt_lane.v \
-    rtl/simt_core.v
+    rtl/simt_core.v \
     rtl/simt_data_memory.v \
     rtl/simt_branch_compare.v \
     rtl/simt_cfg_controller.v \
@@ -181,6 +181,7 @@ iverilog -g2012 \
     rtl/simt_alu.v \
     rtl/simt_lane.v \
     rtl/simt_core.v \
+    rtl/simt_data_memory.v \
     rtl/simt_branch_compare.v \
     rtl/simt_cfg_controller.v \
     rtl/simt_frontend.v \
