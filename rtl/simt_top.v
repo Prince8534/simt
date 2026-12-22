@@ -1,7 +1,11 @@
 
 module simt_top #(
-    parameter STACK_DEPTH = 8,
-    parameter DATA_MEM_WORDS = 256
+    parameter STACK_DEPTH          = 8,
+    parameter DATA_MEM_WORDS       = 256,
+    parameter ENABLE_EFFICIENCY_DIV = 1,
+    parameter IMEM_INIT_FILE       = "",
+    parameter BRANCH_METADATA_FILE = "build/metadata/simt_branch_metadata.mem",
+    parameter JOIN_METADATA_FILE   = "build/metadata/simt_join_metadata.mem"
 ) (
     input wire clk,
     input wire reset,
@@ -62,7 +66,9 @@ module simt_top #(
     // SHARED FRONTEND
     // --------------------------------------------------------
 
-    simt_frontend frontend (
+    simt_frontend #(
+        .IMEM_INIT_FILE(IMEM_INIT_FILE)
+    ) frontend (
         .clk(clk),
         .reset(reset),
         .next_pc(control_next_pc),
@@ -227,7 +233,10 @@ module simt_top #(
     wire [31:0] join_reconvergence_pc;
     wire join_metadata_found;
 
-    simt_ipdom_lookup ipdom_lookup (
+    simt_ipdom_lookup #(
+        .BRANCH_METADATA_FILE(BRANCH_METADATA_FILE),
+        .JOIN_METADATA_FILE(JOIN_METADATA_FILE)
+    ) ipdom_lookup (
         .branch_pc(current_pc),
         .reconvergence_pc(reconvergence_pc),
         .metadata_found(metadata_found),
@@ -412,7 +421,8 @@ module simt_top #(
 
     simt_metrics #(
         .LANES(8),
-        .COUNTER_WIDTH(64)
+        .COUNTER_WIDTH(64),
+        .ENABLE_EFFICIENCY_DIV(ENABLE_EFFICIENCY_DIV)
     ) metrics (
         .clk(clk),
         .reset(reset),

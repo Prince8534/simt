@@ -1,4 +1,6 @@
-module simt_frontend (
+module simt_frontend #(
+    parameter IMEM_INIT_FILE = ""
+) (
     input wire        clk,
     input wire        reset,
 
@@ -27,7 +29,9 @@ module simt_frontend (
     // SHARED INSTRUCTION MEMORY
     // =====================================================
 
-    simt_instruction_memory instruction_memory (
+    simt_instruction_memory #(
+        .INIT_FILE(IMEM_INIT_FILE)
+    ) instruction_memory (
         .address(current_pc),
 
         .instruction(instruction)

@@ -527,6 +527,123 @@ else
     echo "[SKIP] Performance analysis skipped because earlier regression stages failed."
 fi
 
+# ------------------------------------------------------------
+# 14. Additional unit & integration testbenches
+# ------------------------------------------------------------
+
+echo
+echo "[14/14] Running extended unit and integration testbenches..."
+
+UNIT_TBS=(
+    "testbench/unit/alu_tb.v:simt_alu_tb"
+    "testbench/unit/branch_compare_tb.v:simt_branch_compare_tb"
+    "testbench/unit/branch_control_tb.v:simt_branch_control_tb"
+    "testbench/unit/branch_divergence_tb.v:simt_branch_divergence_tb"
+    "testbench/unit/branch_execute_tb.v:simt_branch_execute_tb"
+    "testbench/unit/cfg_controller_tb.v:cfg_controller_tb"
+    "testbench/unit/control_flow_tb.v:simt_control_flow_tb"
+    "testbench/unit/core_tb.v:simt_core_tb"
+    "testbench/unit/decode_stage_tb.v:simt_decode_stage_tb"
+    "testbench/unit/decoder_tb.v:simt_decoder_tb"
+    "testbench/unit/execute_stage_tb.v:simt_execute_stage_tb"
+    "testbench/unit/execution_top_tb.v:simt_execution_top_tb"
+    "testbench/unit/frontend_decode_tb.v:simt_frontend_decode_tb"
+    "testbench/unit/frontend_tb.v:simt_frontend_tb"
+    "testbench/unit/instruction_memory_tb.v:simt_instruction_memory_tb"
+    "testbench/unit/ipdom_stack_tb.v:ipdom_stack_tb"
+    "testbench/unit/join_control_tb.v:simt_join_control_tb"
+    "testbench/unit/lane_tb.v:simt_lane_tb"
+    "testbench/unit/masked_execute_tb.v:simt_masked_execute_tb"
+    "testbench/unit/nested_divergence_tb.v:nested_divergence_tb"
+    "testbench/unit/pc_tb.v:simt_pc_tb"
+    "testbench/unit/simt_metrics_tb.v:simt_metrics_tb"
+    "testbench/unit/thread_mask_tb.v:simt_thread_mask_tb"
+)
+
+for entry in "${UNIT_TBS[@]}"; do
+    tb_file="${entry%%:*}"
+    tb_mod="${entry##*:}"
+    tb_name="UNIT_${tb_mod}"
+    if iverilog -g2012 -s "$tb_mod" -o "$LOG_DIR/${tb_name}.out" "${COMMON_SOURCES[@]}" "$tb_file" >"$LOG_DIR/${tb_name}_compile.log" 2>&1 \
+       && vvp "$LOG_DIR/${tb_name}.out" >"$LOG_DIR/${tb_name}_simulation.log" 2>&1; then
+        pass "$tb_name"
+    else
+        fail "$tb_name"
+    fi
+done
+
+# Integration testbenches (divergent metadata for PC 0x04 benches; nested metadata for PC 0x00 benches)
+if python3 tools/simt_ipdom_analyzer.py kernels/simt_divergent_kernel.asm -o build/metadata/simt_divergent_kernel.ipdom >/dev/null 2>&1 \
+   && python3 tools/simt_ipdom_to_mem.py build/metadata/simt_divergent_kernel.ipdom \
+      --branch-out "$BRANCH_METADATA" --join-out "$JOIN_METADATA" >/dev/null 2>&1; then
+    cp "$BRANCH_METADATA" build/metadata/bench_div_branch.mem
+    cp "$JOIN_METADATA" build/metadata/bench_div_join.mem
+    for entry in \
+        "testbench/integration/simt_execution_integration_tb.v:simt_execution_integration_tb" \
+        "testbench/integration/simt_masked_execution_tb.v:simt_masked_execution_tb" \
+        "testbench/integration/simt_metrics_integration_tb.v:simt_metrics_integration_tb"; do
+        tb_file="${entry%%:*}"
+        tb_mod="${entry##*:}"
+        tb_name="INT_${tb_mod}"
+        if iverilog -g2012 -s "$tb_mod" -o "$LOG_DIR/${tb_name}.out" "${COMMON_SOURCES[@]}" "$tb_file" >"$LOG_DIR/${tb_name}_compile.log" 2>&1 \
+           && vvp "$LOG_DIR/${tb_name}.out" >"$LOG_DIR/${tb_name}_simulation.log" 2>&1; then
+            pass "$tb_name"
+        else
+            fail "$tb_name"
+        fi
+    done
+else
+    fail "Integration testbenches - divergent metadata setup"
+fi
+
+if python3 tools/simt_ipdom_analyzer.py kernels/simt_nested_kernel.asm -o build/metadata/simt_nested_kernel.ipdom >/dev/null 2>&1 \
+   && python3 tools/simt_ipdom_to_mem.py build/metadata/simt_nested_kernel.ipdom \
+      --branch-out "$BRANCH_METADATA" --join-out "$JOIN_METADATA" >/dev/null 2>&1; then
+    cp "$BRANCH_METADATA" build/metadata/bench_nest_branch.mem
+    cp "$JOIN_METADATA" build/metadata/bench_nest_join.mem
+    for entry in \
+        "testbench/integration/simt_top_tb.v:simt_top_tb"; do
+        tb_file="${entry%%:*}"
+        tb_mod="${entry##*:}"
+        tb_name="INT_${tb_mod}"
+        if iverilog -g2012 -s "$tb_mod" -o "$LOG_DIR/${tb_name}.out" "${COMMON_SOURCES[@]}" "$tb_file" >"$LOG_DIR/${tb_name}_compile.log" 2>&1 \
+           && vvp "$LOG_DIR/${tb_name}.out" >"$LOG_DIR/${tb_name}_simulation.log" 2>&1; then
+            pass "$tb_name"
+        else
+            fail "$tb_name"
+        fi
+    done
+else
+    fail "Integration testbenches - nested metadata setup"
+fi
+
+# simt_benchmark_tb runs both divergent (PC 0x04) and nested (PC 0x00) kernels in one run
+python3 - << 'PYEOF'
+from pathlib import Path
+def merge_mem(files, sentinel):
+    lines = []
+    for f in files:
+        for line in Path(f).read_text().splitlines():
+            line = line.strip()
+            if line and line.lower() != sentinel and line not in lines:
+                lines.append(line)
+    lines.append(sentinel)
+    return "\n".join(lines) + "\n"
+Path("build/metadata/simt_branch_metadata.mem").write_text(
+    merge_mem(["build/metadata/bench_div_branch.mem", "build/metadata/bench_nest_branch.mem"], "ffffffffffffffff")
+)
+Path("build/metadata/simt_join_metadata.mem").write_text(
+    merge_mem(["build/metadata/bench_div_join.mem", "build/metadata/bench_nest_join.mem"], "ffffffffffffffffffffffff")
+)
+PYEOF
+if iverilog -g2012 -s simt_benchmark_tb -o "$LOG_DIR/INT_simt_benchmark_tb.out" "${COMMON_SOURCES[@]}" testbench/integration/simt_benchmark_tb.v >"$LOG_DIR/INT_simt_benchmark_tb_compile.log" 2>&1 \
+   && vvp "$LOG_DIR/INT_simt_benchmark_tb.out" >"$LOG_DIR/INT_simt_benchmark_tb_simulation.log" 2>&1; then
+    pass "INT_simt_benchmark_tb"
+else
+    fail "INT_simt_benchmark_tb"
+fi
+
+
 # ============================================================
 # FINAL SUMMARY
 # ============================================================

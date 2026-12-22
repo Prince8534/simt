@@ -2,7 +2,8 @@
 
 module simt_metrics #(
     parameter LANES = 8,
-    parameter COUNTER_WIDTH = 64
+    parameter COUNTER_WIDTH = 64,
+    parameter ENABLE_EFFICIENCY_DIV = 1
 )(
     input wire clk,
     input wire reset,
@@ -50,10 +51,17 @@ module simt_metrics #(
         end
     end
 
-    assign efficiency_percent =
-        (total_cycles == 0)
-            ? 0
-            : (useful_lane_cycles * 100) /
-              (total_cycles * LANES);
+    generate
+        if (ENABLE_EFFICIENCY_DIV) begin : GEN_EFF_DIV
+            assign efficiency_percent =
+                (total_cycles == 0)
+                    ? 32'd0
+                    : (useful_lane_cycles * 100) /
+                      (total_cycles * LANES);
+        end
+        else begin : GEN_NO_EFF_DIV
+            assign efficiency_percent = 32'd0;
+        end
+    endgenerate
 
 endmodule

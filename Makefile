@@ -29,7 +29,8 @@ ACTIVE_RTL := \
 	rtl/simt_execution_top.v \
 	rtl/simt_metrics.v \
 	rtl/simt_ipdom_lookup.v \
-	rtl/simt_top.v
+	rtl/simt_top.v \
+	rtl/simt_fpga_top.v
 
 all: test
 

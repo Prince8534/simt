@@ -3,7 +3,7 @@ module simt_split_control (
     input wire        reset,
 
     input wire        split,
-    input wire        join,
+    input wire        join_instr,
 
     input wire [7:0]  thread_mask,
     input wire [7:0]  predicate_mask,

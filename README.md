@@ -231,13 +231,29 @@ This is a learning prototype, not a general-purpose GPU or a complete RISC-V imp
 
 The repository's `docs/SIMT_Core_Technical_Report.md` documents the architecture, implementation decisions, verification methodology, simulation metrics, limitations, and reproduction steps.
 
-## Vivado synthesis notes (ZCU104 / `xczu7ev-ffvc1156-2-e`)
+## Vivado FPGA implementation results (ZCU104 / `xczu7ev-ffvc1156-2-e`)
 
-Out-of-context synthesis ran via `scripts/synth_vivado.tcl` with `-verilog_define SYNTHESIS=1` and a 10.0 ns (`100 MHz`) target clock:
+Full out-of-context **synthesis, placement, and routing** (`opt_design` ? `place_design` ? `route_design`) ran via `scripts/synth_vivado.tcl` on `rtl/simt_fpga_top.v` (preloading `testdata/simt_fpga_imem.hex` and matching IPDOM metadata so the full 8-lane core stays unpruned), with `-verilog_define SYNTHESIS=1` and `1.0 ns` input/output delays.
 
-- **Status:** Completed with **0 errors, 0 critical warnings** (7m24s elapsed).
-- **Post-synthesis cell usage:** 4,385 LUTs (`LUT1`: 191, `LUT2`: 188, `LUT3`: 3,898, `LUT4`: 73, `LUT5`: 3, `LUT6`: 32), 222 `FDRE`, 564 `CARRY8`, 0 BRAM, 0 DSP.
-- **Important caveat:** Because `simt_instruction_memory` currently has no hardware write port or preloaded instruction image at synthesis time, Vivado constant-propagated instruction fetches and pruned `simt_core`, `simt_data_memory`, `simt_divergence_controller`, and `simt_ipdom_lookup`. The cell count above is therefore dominated by `simt_metrics` (5,120 / 5,171 cells) due to its combinational 64-bit efficiency division. Full FPGA utilization and timing closure require connecting an initialized/external instruction memory and keeping `simt_metrics` simulation-only (or replacing the combinational divider).
+### Post-route timing comparison
+
+| Configuration | Target Clock | Routed WNS | Min Period | Routed $F_{\max}$ | Critical Path |
+|---|---:|---:|---:|---:|---|
+| `ENABLE_EFFICIENCY_DIV = 1` (baseline) | 20.000 ns (50 MHz) | -41.645 ns | 61.645 ns | **16.22 MHz** | `simt_metrics` 64-bit comb. divider (`509` `CARRY8`, `574` levels) |
+| `ENABLE_EFFICIENCY_DIV = 0` (counters kept) | 10.000 ns (100 MHz) | **+0.283 ns** | **9.717 ns** | **102.91 MHz** | `pc_unit` ? `data_memory` (`14` levels, `1.395 ns` logic / `8.303 ns` route) |
+
+### Post-route hierarchical utilization (`ENABLE_EFFICIENCY_DIV = 0`)
+
+| Instance | Module | LUTs | FFs | BRAM | DSP |
+|---|---|---:|---:|---:|---:|
+| `simt_fpga_top` | total (incl. wrapper FFs) | 68,287 | 13,239 | 0 | 0 |
+| `core_top/core` | `simt_core` (8 lanes) | 6,907 | 3,840 | 0 | 0 |
+| `core_top/divergence_controller` | `simt_divergence_controller` | 322 | 648 | 0 | 0 |
+| `core_top/data_memory` | `simt_data_memory` (256×32, 8-port) | 17,408 | 8,192 | 0 | 0 |
+| `core_top/frontend` | `simt_frontend` (incl. rebuilt comb. logic) | 43,566 | 32 | 0 | 0 |
+| `core_top/metrics` | `simt_metrics` (3× 64-bit counters) | 77 | 192 | 0 | 0 |
+
+Moving the combinational 64-bit efficiency division out of the FPGA wrapper reduced `simt_metrics` from 4,265 LUTs to 77 LUTs and achieved **6.3× higher $F_{\max}$ (102.91 MHz, timing met at 100 MHz)**. The remaining area and routing-dominated critical path (`85.6%` route delay) reflect the single-cycle architecture and FF/mux-based 8-port `data_memory`.
 
 ## License
 
